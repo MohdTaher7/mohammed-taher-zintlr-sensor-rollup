@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+
+# Generated benchmark data
+readings_big.csv
+
+# Generated output folders
+baseline_sample/
+optimized_sample/
+optimized_big/
+original_big/
+
+# Benchmark logs
+benchmark_stdout.txt
+benchmark_stderr.txt
+original_stdout.txt
+original_stderr.txt
