@@ -1,137 +1,328 @@
-# Sensor Roll-up
+# Sensor Roll-up — Memory-Efficient CSV Processing
 
-## Background
-A city has **60 temperature sensors**. Every reading they send is appended to one CSV file.
-Each night a script, [`rollup.py`](rollup.py), turns that file into an hourly summary.
+## Overview
 
-The script is **correct**, and it was fine while the files were small. The files are now millions of rows, and
-the script **loads everything into memory**, so the small server it runs on kills it.
+This project processes large sensor-reading CSV files and generates hourly sensor summaries, a top-10 readings report, and processing statistics.
 
-Your job: **rewrite `rollup.py` so that it gives exactly the same output, but its memory use stays small
-however big the file is.**
+The main objective is to preserve the behaviour and output of the original implementation while significantly reducing memory consumption.
 
-## What you get
+The optimized implementation uses:
 
-| file | what it is |
+- Streaming CSV processing instead of loading the complete file into memory.
+- A bounded recent-reading-ID window for duplicate detection, using the task guarantee that duplicate copies arrive within the next 1,000 lines.
+- One small in-memory aggregate per `(sensor_id, hour)` group instead of storing every reading.
+- Compensated (Neumaier) summation matching Python 3.12's `sum()` behaviour.
+- A fixed-size min-heap to maintain the top 10 readings.
+- Python standard-library modules only.
+
+## Requirements
+
+- Python 3.12 or newer is recommended. The code reproduces Python 3.12's compensated `sum()` behaviour and falls back to plain accumulation on older Python versions.
+- No third-party packages are required.
+- No external database or temporary file storage is required.
+- **Installation:** no installation is required. Clone the repository and run the scripts with Python 3.12 using only the standard library.
+
+## Project Files
+
+| File | Description |
 |---|---|
-| [`rollup.py`](rollup.py) | the current script. Read it carefully: it is the definition of the correct output |
-| [`sensors.csv`](sensors.csv) | the 60 sensors: `sensor_id, site, unit` (`C` or `F`) |
-| [`sample/readings_small.csv`](sample/readings_small.csv) | 5,000 readings, to try things quickly |
-| [`make_data.py`](make_data.py) | makes a readings file of any size, e.g. `python make_data.py readings_big.csv --rows 3000000` |
+| `rollup.py` | Optimized sensor roll-up implementation |
+| `rollup_original.py` | Preserved original implementation for comparison and testing |
+| `sensors.csv` | Sensor metadata |
+| `make_data.py` | Dataset generation script |
+| `sample/` | Sample input data |
+| `test_rollup.py` | Correctness and edge-case tests |
+| `AI_USAGE.md` | AI usage disclosure |
 
-A readings file has the columns `reading_id, sensor_id, ts, value`.
+## How to Run
 
-**Known facts about the readings file:**
-- Rows are in the order they **arrived**. That is roughly, but not exactly, the order of `ts`.
-- Sensors sometimes send a reading twice. The copy has the same `reading_id`, and it always arrives
-  **within the next 1,000 lines** after the first one. A `reading_id` is never reused after that.
-- Some rows are broken, and some come from sensors that are not in `sensors.csv`. The current script
-  already shows what to do with them.
-- `sensors.csv` is small and stays small.
+Run commands from the repository root.
 
-Try it:
+### 1. Process a sample CSV
+
 ```bash
-python rollup.py sample/readings_small.csv --out output/
+python rollup.py sample/readings_small.csv --out output
+```
+
+### 2. Generate a 3-million-row dataset
+
+```bash
 python make_data.py readings_big.csv --rows 3000000
-python rollup.py readings_big.csv --out output_big/        # watch the memory
 ```
 
----
+### 3. Process the generated dataset
 
-## What to build
-
-### Required interface (must match exactly)
-We check every submission **automatically**:
-- `rollup.py` sits at the **root** of your repo and runs as `python rollup.py <readings.csv> --out <folder>`.
-- It reads `sensors.csv` from the folder the script is in, as it does now.
-- It writes the same three files as now, with the same names, columns and number formats:
-  `hourly.csv`, `top10.csv` and `summary.json`.
-- For **any** readings file, the output must be the same as what the current script would produce
-  if it had enough memory.
-
-### Requirements
-1. **Memory budget:** on a **3 million row** file, the peak memory of your program must stay **under 250 MB**
-   (the current script needs more than 2 GB). A run that goes over the budget counts as failed, even if the
-   output is right.
-2. **Memory must not grow with the file.** A file 5 times bigger should need about the same memory.
-3. **Speed:** 3 million rows should finish in under 3 minutes on a normal laptop.
-4. **Same results**, including the rows that are skipped and how they are counted in `summary.json`.
-5. **Tests:** show that your version gives the same output as the original on the sample file, and test the
-   tricky parts on their own (duplicates, broken rows, the top 10).
-6. Python standard library only. pandas is allowed if you want it; no other packages.
-
-### Measure it
-Show in your README how you measured the peak memory, with the numbers for the original script and for
-yours on the same file. Two simple ways:
 ```bash
-/usr/bin/time -l python rollup.py readings_big.csv --out out/     # macOS: "maximum resident set size" (bytes)
-/usr/bin/time -v python rollup.py readings_big.csv --out out/     # Linux: "Maximum resident set size" (kB)
+python rollup.py readings_big.csv --out output_big
 ```
-On Windows, use WSL or the Task Manager / `psutil`.
 
----
+### 4. Run correctness tests
 
-## In your README, answer briefly
-1. Where exactly did the original script use its memory? List each place and what you did instead.
-2. What does your program still keep in memory, and why is that safe?
-3. Suppose a duplicate could arrive **anywhere** in the file, not only within 1,000 lines. What would you do?
-4. Suppose the summary also needed the **median** temperature per sensor per hour. Why is that harder than
-   the mean, and how would you approach it?
+```bash
+python test_rollup.py
+```
 
-## How to submit
+## Output Files
 
-### 1. Follow the required interface exactly
-Every submission is first checked **automatically**, then reviewed by a person.
-Follow the **"Required interface"** section above exactly. If a file name, command or
-output format is different, the automatic check fails even if your logic is correct.
-`rollup.py` must be at the **root** of your repo.
+The program creates the output directory if it does not already exist.
 
-Test your own work properly before submitting. Writing your own tests is part of the job.
+It generates exactly these three files:
 
-### 2. Git and GitHub (mandatory)
-- Create a **public** GitHub repo for this task, named **`<your-full-name>-zintlr-sensor-rollup`**
-  (lowercase, words joined with `-`), e.g. `riya-sharma-zintlr-sensor-rollup`.
-- Commit as you go. We **read your commit history**: small commits with clear messages are better than one big "final" commit.
-- Do the work on a **feature branch** and open a **Pull Request** into `main`. Write a proper PR description:
-  what you did, how to run it and what you would improve with more time. **Do not merge it yourself.**
-- **To submit:** email your recruiter the **link to your GitHub repo** and the **link to your Pull Request**.
-  Don't send a zip; we'll review the code directly on GitHub.
-- **Don't push anything after the deadline.** We review the last commit made before the deadline.
+| Output | Description |
+|---|---|
+| `hourly.csv` | Hourly sensor-level aggregation |
+| `top10.csv` | Top 10 readings |
+| `summary.json` | Processing statistics |
 
-### 3. AI coding tools are allowed (and encouraged)
-Use Claude, Cursor, Copilot, ChatGPT or anything else you like.
-But **you must understand every line you submit.** In the follow-up call we'll ask you to explain and change your code live.
+The output filenames, column structure, ordering, and formatting are kept consistent with the original implementation.
 
-Add a short `AI_USAGE.md` to your repo:
-- Which tools you used and for what
-- One thing the AI got **wrong** or you had to correct, and how you noticed
+## Memory-Efficient Design
 
-### 4. README
-Your repo needs a `README.md` with:
-- How to install and run it (exact commands)
-- How to run your tests
-- Any assumptions or decisions you made, and why
+### 1. Streaming CSV Processing
 
-### 5. Ask questions
-If something is unclear, email your recruiter. Asking a good question is a plus, not a minus.
-If you can't get an answer in time, **write down your assumption** in your README and move on.
+The original implementation loads all CSV records into a Python list before processing them.
 
-### 6. Follow-up call (~20 min)
-If shortlisted, you'll walk us through your solution, and we'll ask you to make a small change live.
+The optimized implementation reads one CSV record at a time using `csv.reader`.
 
-## What we look for (in order)
-1. **It works** and handles the bad cases, not just the happy path
-2. **You understand it**: you can explain why, not just what
-3. **Clean, readable code** with sensible structure and names
-4. **Tests** for the important parts
-5. **Clear communication**: README, PR description, commit messages
+This avoids keeping the complete input dataset in Python memory.
 
-You do **not** need to finish everything to be shortlisted. A smaller, solid and well-explained
-solution beats a big, half-working one. If you run out of time, list what's left in the PR description.
+### 2. Bounded Recent-ID Duplicate Tracking
 
-## Extra rules for this task
-- **Don't commit generated files** (big readings files, output folders). Keep `sensors.csv`, `make_data.py`
-  and `sample/` as you received them.
-- Commit the original `rollup.py` first, unchanged, and then your changes on top, so the history shows what you changed.
+The original implementation maintains a Python set containing every previously accepted reading ID. That set grows with the number of distinct readings in the file.
 
-**Suggested time:** 0.5–1 day.
+The task guarantees that a duplicate copy arrives within the next 1,000 lines. The optimized implementation therefore keeps only:
+
+- A `deque` of recent accepted reading IDs.
+- A set of the same IDs for constant-time lookup.
+
+At most 1,001 recent IDs are retained. When a new accepted ID would exceed that limit, the oldest ID is removed from both the deque and the set. Duplicate checking happens before eviction, so a copy appearing within the guaranteed window is still detected.
+
+This makes duplicate-tracking memory constant with respect to the input file size.
+
+### 3. Small In-Memory Hourly Aggregates
+
+Instead of storing every reading value in a Python list for each sensor-hour group, the optimized implementation keeps one small aggregate list per `(sensor_id, hour)`:
+
+```text
+[count, min_value, max_value, running_total, compensation]
+```
+
+The number of groups is bounded by the distinct sensor-hour combinations present in the output. For the generated 14-day dataset with 60 sensors, there are at most `60 × 336 = 20,160` groups, regardless of whether the file has 3 million or 15 million rows.
+
+Mean, minimum, maximum, and count are updated incrementally. The final hourly results are written in the same sorted order as the original implementation.
+
+### 4. Exact Compensated Summation
+
+Python 3.12+ uses Neumaier compensated summation for `sum()` over floats. A naive running total can produce a different third decimal for some inputs.
+
+The optimized implementation reproduces the same algorithm in each hourly aggregate:
+
+```python
+new_total = total + value
+if abs(total) >= abs(value):
+    compensation += (total - new_total) + value
+else:
+    compensation += (value - new_total) + total
+total = new_total
+```
+
+When writing the output, the compensation is applied when it is non-zero and finite:
+
+```python
+if compensation and math.isfinite(compensation):
+    total += compensation
+mean = total / count
+```
+
+This keeps exact equivalence with the original Python 3.12 output, including cancellation-heavy inputs such as `1e16`, `1`, `-1e16`.
+
+### 5. Fixed-Size Top 10 Heap
+
+The original implementation sorts all valid readings to identify the top 10.
+
+The optimized implementation uses a min-heap with a maximum size of 10. Readings are ranked by descending Celsius value, with lexicographically smaller `reading_id` winning ties. Readings outside the top 10 are discarded immediately, so this structure uses constant memory.
+
+## Benchmark Results
+
+### 3-million-row dataset
+
+**Dataset size:** 137.89 MB (3,000,000 data rows)
+
+| Metric | Original | Optimized |
+|---|---:|---:|
+| Execution time | 25.20 seconds | 19.58 seconds |
+| Peak working set | 2,103.90 MB | 22.21 MB |
+| Peak private memory | 2,104.98 MB | 17.52 MB |
+
+The optimized implementation reduced peak working-set memory by approximately **98.9%**.
+
+The optimized figures above are from a representative run. Execution time varied between about 19.6 and 22.0 seconds across repeated runs on the same machine, while peak working-set memory remained around 22 MB.
+
+### Memory scaling check: 5× larger input
+
+The final implementation was also run on a 15,000,000-row file to verify that memory stays bounded as the input grows.
+
+| Rows | File size | Execution time | Peak working set | Peak private memory |
+|---:|---:|---:|---:|---:|
+| 3,000,000 | 137.89 MB | 19.58 seconds | 22.21 MB | 17.52 MB |
+| 15,000,000 | 689.42 MB | ~103.0 seconds | 22.70 MB | 18.36 MB |
+
+Increasing the input size fivefold increased peak working set by only about **0.5 MB** (2.2%). Execution time scaled roughly linearly with the number of input rows. Peak memory remained around 23 MB, far below the 250 MB limit.
+
+### Benchmark methodology
+
+- Both implementations used the same 3-million-row input CSV file.
+- The original baseline was measured on the same Windows machine and dataset.
+- The optimized implementation was measured with a 50 ms process-memory polling interval.
+- Peak working set and peak private memory were recorded.
+- Execution time was measured with `System.Diagnostics.Stopwatch`.
+- The 15-million-row run was used to check memory scaling; byte-for-byte correctness was verified on the 3-million-row output against the original implementation.
+- Memory measurements are sampled process measurements, not guaranteed operating-system-recorded absolute peaks. Results vary with system load and hardware.
+
+The optimized implementation was measured from PowerShell with the following process-polling loop. To reproduce the original baseline, change the script argument to `rollup_original.py`.
+
+```powershell
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = "python"
+$psi.Arguments = "rollup.py readings_big.csv --out output_big"
+$psi.UseShellExecute = $false
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
+
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$p = [Diagnostics.Process]::Start($psi)
+$peakWS = 0
+$peakPrivate = 0
+
+while (-not $p.HasExited) {
+    Start-Sleep -Milliseconds 50
+    try {
+        $p.Refresh()
+        $peakWS = [Math]::Max($peakWS, $p.WorkingSet64)
+        $peakPrivate = [Math]::Max($peakPrivate, $p.PrivateMemorySize64)
+    } catch {}
+}
+
+$sw.Stop()
+"elapsed_sec=$([math]::Round($sw.Elapsed.TotalSeconds,2))"
+"peak_working_set_MB=$([math]::Round($peakWS/1MB,2))"
+"peak_private_MB=$([math]::Round($peakPrivate/1MB,2))"
+```
+
+## Output Validation
+
+Both implementations produced the following summary for the 3-million-row dataset:
+
+```json
+{
+  "rows_read": 3000000,
+  "bad_rows": 11778,
+  "duplicates": 43721,
+  "unknown_sensor": 9047,
+  "rows_used": 2935454
+}
+```
+
+All three generated files (`hourly.csv`, `top10.csv`, and `summary.json`) matched the original implementation byte-for-byte on the 3-million-row dataset.
+
+The optimized implementation is also tested against the original implementation using the actual sample file and synthetic edge cases.
+
+The tests cover:
+
+- The actual `sample/readings_small.csv` input.
+- Malformed rows and invalid timestamps or numeric values.
+- Duplicate reading IDs, including a duplicate at the 1,000-line boundary.
+- Duplicate IDs appearing after malformed or unknown-sensor records.
+- Unknown sensors.
+- Complete top-10 ordering, tie-breaking, and the 10th/11th cutoff.
+- Fahrenheit-to-Celsius conversion.
+- Python 3.12 compensated floating-point summation.
+- Header-only input, one valid reading, and fewer than ten valid readings.
+
+Run the tests with:
+
+```bash
+python test_rollup.py
+```
+
+## Design Questions
+
+### 1. Where exactly did the original script use its memory, and what replaced each structure?
+
+The original implementation retained multiple in-memory data structures:
+
+| Original structure | Why it grew | Replacement |
+|---|---|---|
+| Complete CSV rows list | Stored every row in the file | Streaming `csv.reader` processes one row at a time |
+| Valid readings list | Stored every accepted reading | No full readings list is kept |
+| Dictionary of reading lists grouped by sensor and hour | Stored every value in every group | One five-value aggregate per `(sensor_id, hour)` |
+| Set of previously seen reading IDs | Grew with every distinct reading | Bounded deque + set of the latest 1,001 IDs |
+| Full sorting of valid readings for the top 10 | Sorted all accepted readings | Fixed-size min-heap of 10 readings |
+
+Retaining the same reading in multiple structures also increased memory consumption in the original implementation.
+
+### 2. What does your program still keep in memory, and why is that safe?
+
+The optimized implementation keeps only small, bounded structures:
+
+| Retained in memory | Size bound | Why it is safe |
+|---|---|---|
+| Sensor metadata dictionary | 60 sensors | Fixed small reference data |
+| Recent reading-ID deque and set | At most 1,001 IDs | Covers the guaranteed 1,000-line duplicate window |
+| Hourly aggregates | One list per distinct sensor-hour group | Bounded by the output (at most 60 × 336 = 20,160 groups for the 14-day dataset), not by input rows |
+| Top-10 min-heap | 10 readings | Fixed-size selection of the highest values |
+
+The sensor metadata dictionary remains in memory because it is small and contains only the sensor reference data.
+
+Memory therefore does not grow with the number of input rows. The hourly aggregate dictionary grows only with the number of distinct sensor-hour groups, which is bounded by the output size rather than the input file size.
+
+### 3. What if duplicate IDs could appear anywhere in the file?
+
+A fixed-size recent-ID window would not detect duplicates that arrive after the 1,000-line guarantee.
+
+If duplicates could appear anywhere in the file, the implementation would need a full-file duplicate tracker. One option is a disk-backed SQLite table with `reading_id` as its primary key, using `INSERT OR IGNORE` to detect duplicates with bounded memory. Other options include external sorting/hashing or a full in-memory set when the dataset is small enough.
+
+The current implementation intentionally relies on the task guarantee that duplicate copies arrive within the next 1,000 lines.
+
+### 4. How would exact median calculation be implemented?
+
+Mean, minimum, maximum, and count can be updated incrementally using a small amount of state. An exact median is different because it depends on the ordered position of all values in a group.
+
+One approach is to store all valid readings in a disk-backed table indexed by `(sensor_id, hour)` and sort or select the middle value(s) for each group from disk. For an odd number of readings, the median is the middle value; for an even number, it is the average of the two middle values.
+
+If approximate results were acceptable, a streaming quantile algorithm such as t-digest could be considered instead.
+
+## Assumptions and Behaviour
+
+The implementation preserves the original processing rules:
+
+- The first CSV record is treated as the header.
+- `rows_read` counts data records after the header.
+- A row is considered malformed if it does not have exactly four fields, has an invalid timestamp format, or has a value that cannot be converted to a float.
+- Timestamp validation follows the original timestamp format check.
+- A reading ID is recorded only after the row structure, timestamp, and numeric value have passed validation.
+- Duplicate detection happens before unknown-sensor detection.
+- A valid reading for an unknown sensor still reserves its reading ID.
+- Fahrenheit readings are converted to Celsius using the original conversion formula.
+- Hourly grouping uses the timestamp's hour portion.
+- Output sorting and numeric formatting follow the original implementation.
+- Duplicate detection relies on the task guarantee that copies arrive within the next 1,000 lines.
+- Python 3.12 compensated summation is reproduced so mean values match the original `sum()` behaviour.
+
+## Storage and Cleanup
+
+The optimized implementation creates no temporary database or temporary data files. All mutable state is kept in bounded in-memory structures and only the three output files are written.
+
+The generated input dataset and output directories are local benchmark artifacts and should not be committed to the repository.
+
+## Limitations and Future Improvements
+
+- Duplicate detection relies on the guaranteed 1,000-line duplicate window; late duplicates outside that window would not be detected.
+- The number of hourly groups grows with the number of distinct sensor-hour combinations in the output.
+- Runtime is linear in the number of input rows; a compiled parser or parallel processing could speed up much larger files if third-party tools were allowed.
+- The 3-million-row and 15-million-row correctness/performance checks are manual benchmarks because of their runtime.
+- Exact median support would require additional disk-backed ordering or per-group value storage.
+
+## License
+
+This repository was created as part of a coding assignment.
